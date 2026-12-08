@@ -11,7 +11,7 @@ tetragon:
   # ONLY export events originating from pods labeled "audit-logging: true".
   # Drops all background cluster logs, kube-system noise, unlabelled pods, container starts, etc.
   exportAllowList: |
-    {"labels": "audit-logging=true"}
+    {"labels": ["audit-logging=true"]}
 
 # Disable tetragon-operator: daemonset handles all eBPF tracing policies and event generation
 # Disabling saves cluster memory and prevents operator crashloops on local clusters
