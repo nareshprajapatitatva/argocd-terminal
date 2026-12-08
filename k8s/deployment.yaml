@@ -14,6 +14,7 @@ spec:
     metadata:
       labels:
         app: nodejs-hello-world
+        audit-logging: "true"
     spec:
       containers:
         - name: nodejs-hello-world
