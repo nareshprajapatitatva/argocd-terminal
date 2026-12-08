@@ -13,7 +13,7 @@ tetragon:
   #   needed when running on WSL2/Minikube where kprobe events lack host procfs pod enrichment)
   exportAllowList: |
     {"labels": ["audit-logging=true"]}
-    {"event_set": ["PROCESS_KPROBE"]}
+    {"event_set": ["PROCESS_KPROBE", "PROCESS_EXEC"]}
 
   # Override default exportDenyList so empty-namespace PROCESS_KPROBE events on WSL2/Minikube are not dropped
   exportDenyList: |
