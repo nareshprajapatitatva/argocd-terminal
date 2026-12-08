@@ -178,11 +178,19 @@ data:
             if fn:match("sys_writev?$") then
                 local fd = (kargs[1] and kargs[1]["int_arg"]) or 1
                 local raw_b64 = (kargs[2] and kargs[2]["bytes_arg"]) or ""
-                local output = decode_base64(raw_b64)
-                -- Strip ANSI escape sequences, carriage returns, and leading/trailing newlines
-                output = output:gsub("\27%[[0-9;]*[A-Za-z]", "")
-                output = output:gsub("\r", ""):gsub("^[\n]+", ""):gsub("[\n]+$", "")
+                local raw = decode_base64(raw_b64)
+                -- Strip ANSI escape sequences and carriage returns before checking for TTY keystroke echoes
+                local cleaned = raw:gsub("\27%[[0-9;]*[A-Za-z]", ""):gsub("\r", "")
+                local ends_with_newline = cleaned:sub(-1) == "\n"
+                local output = cleaned:gsub("^[\n]+", ""):gsub("[\n]+$", "")
                 if output:match("^%s*$") then
+                    return -1, timestamp, record
+                end
+                -- Drop interactive shell keystroke echoes, backspace redraws, and prompts (no trailing newline)
+                if not ends_with_newline and (#output == 1 or fd == 2) then
+                    return -1, timestamp, record
+                end
+                if output:match("^[~/%w%-%._/]+ [%$#]%s*$") then
                     return -1, timestamp, record
                 end
                 local stream_name = (fd == 2) and "stderr" or "stdout"
