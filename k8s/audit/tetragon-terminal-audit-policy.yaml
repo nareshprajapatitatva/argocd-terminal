@@ -3,10 +3,10 @@ kind: TracingPolicy
 metadata:
   name: terminal-command-audit
 spec:
-  # Target only the pods belonging to our Node.js application
+  # Target only pods that explicitly opt in with the label audit-logging: "true"
   podSelector:
     matchLabels:
-      app: nodejs-hello-world
+      audit-logging: "true"
   kprobes:
     # 1. Capture external commands executed inside the container
     # Exclude the node binary itself so normal server operation does not generate noise
@@ -32,4 +32,31 @@ spec:
           type: "string" # Directory path navigated to
       selectors:
         - matchActions:
+            - action: Post
+
+    # 3. Capture command output written to stdout (fd=1) and stderr (fd=2)
+    # Exclude the node binary itself so normal HTTP/healthz app logs do not flood audit logs
+    - call: "sys_write"
+      syscall: true
+      args:
+        - index: 0
+          type: "int"       # File descriptor (1 = stdout, 2 = stderr)
+        - index: 1
+          type: "char_buf"  # Output buffer written by the command
+          sizeArgIndex: 3   # 1-based offset pointing to arg index 2 (size_t count)
+        - index: 2
+          type: "size_t"    # Byte length of output buffer
+      selectors:
+        - matchBinaries:
+            - operator: "NotIn"
+              values:
+                - "/usr/local/bin/node"
+                - "/usr/bin/node"
+          matchArgs:
+            - index: 0
+              operator: "Equal"
+              values:
+                - "1"
+                - "2"
+          matchActions:
             - action: Post

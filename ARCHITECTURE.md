@@ -32,12 +32,12 @@ graph LR
 
             %% Linux Kernel eBPF
             subgraph KernelLayer["🐧 Linux Kernel (eBPF)"]
-                eBPFProbe["⚡ <b>eBPF Probes</b><br/>sys_execve & sys_chdir"]
+                eBPFProbe["⚡ <b>eBPF Probes</b><br/>sys_execve, sys_chdir & sys_write"]
             end
 
             %% DaemonSets in kube-system
             subgraph KubeSystem["Namespace: kube-system"]
-                TetragonDS["🔍 <b>Tetragon DaemonSet</b><br/>eBPF Audit Engine<br/><i>(Filters nodejs-app only)</i>"]
+                TetragonDS["🔍 <b>Tetragon DaemonSet</b><br/>eBPF Audit Engine<br/><i>(Filters audit-logging: true pods)</i>"]
                 FluentBitDS["📡 <b>AWS Fluent Bit DaemonSet</b><br/>Log Shipper & Lua Formatter"]
             end
 
@@ -125,7 +125,7 @@ Here is the complete inventory of all resources required to implement, operate, 
 | Resource Kind | Name / Namespace | Purpose |
 | :--- | :--- | :--- |
 | **DaemonSet** | `tetragon`<br/>*(kube-system)* | Runs one pod per worker node with privileged eBPF capabilities (`bpf`, `sys_admin`, `perfmon`). Injects kernel probes directly into the host Linux kernel to intercept all process executions. |
-| **CustomResourceDefinition & Custom Resource** | `TracingPolicy: terminal-command-audit`<br/>*(Cluster-scoped)* | Instructs Tetragon which kernel tracepoints to attach to (`sys_execve` and `sys_chdir`). Targets only specific application labels (e.g., `app: nodejs-hello-world`) and filters out normal runtime noise (e.g., node server startup). |
+| **CustomResourceDefinition & Custom Resource** | `TracingPolicy: terminal-command-audit`<br/>*(Cluster-scoped)* | Instructs Tetragon which kernel tracepoints to attach to (`sys_execve`, `sys_chdir`, and `sys_write` for stdout/stderr). Targets only pods carrying the `audit-logging: "true"` label and filters out normal runtime noise (e.g., node server startup). |
 | **DaemonSet** | `aws-fluent-bit`<br/>*(kube-system)* | Official AWS log forwarding agent deployed on every worker node. Tails Tetragon JSON log files from the host node filesystem, executes in-flight Lua parsing/formatting, and pushes log streams directly to CloudWatch Logs. |
 | **ConfigMap** | `aws-fluent-bit-config`<br/>*(kube-system)* | Stores the Fluent Bit operational pipelines: Input Tail configuration, Docker container log parser, inline Lua transformation script (`format_audit.lua`), and the CloudWatch output plugin configuration. |
 | **ServiceAccount** | `aws-fluent-bit`<br/>*(kube-system)* | Provides pod identity within Kubernetes. In production AWS EKS, this ServiceAccount is annotated with the IAM Role ARN for **IRSA** (IAM Roles for Service Accounts) so credentials rotate automatically without API keys. |

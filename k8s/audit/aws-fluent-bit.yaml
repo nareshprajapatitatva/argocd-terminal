@@ -62,20 +62,15 @@ data:
         Parser            json_inner
         Reserve_Data      On
 
-    # 3. Security Guard: Ensure we strictly ship only nodejs-app terminal events
-    [FILTER]
-        Name              grep
-        Match             tetragon.audit
-        Regex             process_exec['process']['pod']['namespace'] ^nodejs-app$
-
-    # 4. Format message to clean audit line: [Session: <id>] <pod> -> <binary> <args>
+    # 3. Format and filter events: keep only pods labeled audit-logging: "true"
+    #    Handles both command executions (process_exec) and command outputs (process_kprobe / sys_write)
     [FILTER]
         Name              lua
         Match             tetragon.audit
         Script            format_audit.lua
         Call              format_message
 
-    # 5. Ship directly to AWS CloudWatch Logs (or LocalStack via endpoint env)
+    # 4. Ship directly to AWS CloudWatch Logs (or LocalStack via endpoint env)
     [OUTPUT]
         Name              cloudwatch_logs
         Match             tetragon.audit
@@ -87,18 +82,96 @@ data:
         port              4566
 
   format_audit.lua: |
+    local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local b64lookup = {}
+    for i = 1, #b64chars do
+        b64lookup[b64chars:sub(i, i)] = i - 1
+    end
+
+    local function decode_base64(data)
+        if not data or data == "" then return "" end
+        local res = {}
+        local bytes = {}
+        for i = 1, #data do
+            local c = data:sub(i, i)
+            if c == "=" then break end
+            local val = b64lookup[c]
+            if val then
+                bytes[#bytes + 1] = val
+                if #bytes == 4 then
+                    local n = bytes[1] * 262144 + bytes[2] * 4096 + bytes[3] * 64 + bytes[4]
+                    res[#res + 1] = string.char(
+                        math.floor(n / 65536) % 256,
+                        math.floor(n / 256) % 256,
+                        n % 256
+                    )
+                    bytes = {}
+                end
+            end
+        end
+        if #bytes == 3 then
+            local n = bytes[1] * 4096 + bytes[2] * 64 + bytes[3]
+            res[#res + 1] = string.char(math.floor(n / 1024) % 256, math.floor(n / 4) % 256)
+        elseif #bytes == 2 then
+            local n = bytes[1] * 64 + bytes[2]
+            res[#res + 1] = string.char(math.floor(n / 16) % 256)
+        end
+        return table.concat(res)
+    end
+
+    local function is_audited_pod(proc)
+        local labels = proc and proc["pod"] and proc["pod"]["pod_labels"]
+        return labels and labels["audit-logging"] == "true"
+    end
+
     function format_message(tag, timestamp, record)
-        local proc = record["process_exec"] and record["process_exec"]["process"]
-        if proc then
+        if record["process_exec"] then
+            local proc = record["process_exec"]["process"]
+            if not is_audited_pod(proc) then
+                return -1, timestamp, record
+            end
             local session_id = proc["parent_exec_id"] or "unknown"
             local pod = (proc["pod"] and proc["pod"]["name"]) or "unknown"
             local binary = proc["binary"] or ""
             local args = proc["arguments"] or ""
-            
+
             local clean_line = string.format("[Session: %s] %s -> %s %s", session_id, pod, binary, args)
             return 1, timestamp, { log = clean_line }
+        elseif record["process_kprobe"] then
+            local kp = record["process_kprobe"]
+            local proc = kp["process"]
+            if not is_audited_pod(proc) then
+                return -1, timestamp, record
+            end
+            local fn = kp["function_name"] or ""
+            local session_id = proc["parent_exec_id"] or "unknown"
+            local pod = (proc["pod"] and proc["pod"]["name"]) or "unknown"
+            local binary = proc["binary"] or ""
+            local kargs = kp["args"] or {}
+
+            if fn:match("sys_write$") then
+                local fd = (kargs[1] and kargs[1]["int_arg"]) or 1
+                local raw_b64 = (kargs[2] and kargs[2]["bytes_arg"]) or ""
+                local output = decode_base64(raw_b64)
+                -- Strip ANSI escape sequences, carriage returns, and leading/trailing newlines
+                output = output:gsub("\27%[[0-9;]*[A-Za-z]", "")
+                output = output:gsub("\r", ""):gsub("^[\n]+", ""):gsub("[\n]+$", "")
+                if output:match("^%s*$") then
+                    return -1, timestamp, record
+                end
+                local stream_name = (fd == 2) and "stderr" or "stdout"
+                local clean_line = string.format("[Session: %s] %s [%s] %s: %s", session_id, pod, stream_name, binary, output)
+                return 1, timestamp, { log = clean_line }
+            elseif fn:match("sys_chdir$") then
+                local dir = (kargs[1] and kargs[1]["string_arg"]) or ""
+                if dir == "" then
+                    return -1, timestamp, record
+                end
+                local clean_line = string.format("[Session: %s] %s -> cd %s", session_id, pod, dir)
+                return 1, timestamp, { log = clean_line }
+            end
         end
-        return 0, timestamp, record
+        return -1, timestamp, record
     end
 
   parsers.conf: |
