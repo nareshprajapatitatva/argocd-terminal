@@ -34,55 +34,23 @@ spec:
         - matchActions:
             - action: Post
 
-    # 3. Capture command output written to stdout (fd=1) and stderr (fd=2) via sys_write & sys_writev
-    #    Note: Alpine/musl stdio (ls, cat, whoami) uses writev; shell builtins/direct write() use write.
+    # 3. Capture all terminal PTY output (write, writev, and sendfile/cat) via kernel pty_write
     #    Exclude the node binary itself so normal HTTP/healthz app logs do not flood audit logs.
-    - call: "sys_write"
-      syscall: true
+    - call: "pty_write"
+      syscall: false
       args:
         - index: 0
-          type: "int"       # File descriptor (1 = stdout, 2 = stderr)
+          type: "uint64"    # struct tty_struct *tty
         - index: 1
-          type: "char_buf"  # Output buffer written by the command
-          sizeArgIndex: 3   # 1-based offset pointing to arg index 2 (size_t count)
+          type: "char_buf"  # Output buffer written to the PTY
+          sizeArgIndex: 3   # 1-based offset pointing to arg index 2 (int count)
         - index: 2
-          type: "size_t"    # Byte length of output buffer
+          type: "int"       # Number of bytes written
       selectors:
         - matchBinaries:
             - operator: "NotIn"
               values:
                 - "/usr/local/bin/node"
                 - "/usr/bin/node"
-          matchArgs:
-            - index: 0
-              operator: "Equal"
-              values:
-                - "1"
-                - "2"
-          matchActions:
-            - action: Post
-
-    - call: "sys_writev"
-      syscall: true
-      args:
-        - index: 0
-          type: "int"        # File descriptor (1 = stdout, 2 = stderr)
-        - index: 1
-          type: "char_iovec" # Scatter/gather I/O vector buffer (musl/Alpine stdio)
-          sizeArgIndex: 3    # 1-based offset pointing to arg index 2 (vlen / iovcnt)
-        - index: 2
-          type: "int"        # Number of iovec entries (vlen)
-      selectors:
-        - matchBinaries:
-            - operator: "NotIn"
-              values:
-                - "/usr/local/bin/node"
-                - "/usr/bin/node"
-          matchArgs:
-            - index: 0
-              operator: "Equal"
-              values:
-                - "1"
-                - "2"
           matchActions:
             - action: Post
