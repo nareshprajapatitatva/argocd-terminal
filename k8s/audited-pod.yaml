@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audit-test-pod
+  namespace: nodejs-app
+  labels:
+    app: audit-test-pod
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: audit-test-pod
+  template:
+    metadata:
+      labels:
+        app: audit-test-pod
+        audit-logging: "true"
+    spec:
+      containers:
+        - name: audit-test-pod
+          image: nodejs-hello-world:v1.0.0
+          imagePullPolicy: Never
+          command: ["sh", "-c", "while true; do sleep 3600; done"]
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
