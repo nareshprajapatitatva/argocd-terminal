@@ -119,6 +119,8 @@ data:
         return table.concat(res)
     end
 
+    local pid_cache = {}
+
     local function is_audited_pod(proc)
         local labels = proc and proc["pod"] and proc["pod"]["pod_labels"]
         return labels and labels["audit-logging"] == "true"
@@ -134,22 +136,46 @@ data:
             local pod = (proc["pod"] and proc["pod"]["name"]) or "unknown"
             local binary = proc["binary"] or ""
             local args = proc["arguments"] or ""
+            local pid = proc["pid"]
+            if pid then
+                pid_cache[pid] = { session_id = session_id, pod = pod, binary = binary }
+            end
 
             local clean_line = string.format("[Session: %s] %s -> %s %s", session_id, pod, binary, args)
             return 1, timestamp, { log = clean_line }
         elseif record["process_kprobe"] then
             local kp = record["process_kprobe"]
             local proc = kp["process"]
-            if not is_audited_pod(proc) then
+            local pid = proc and proc["pid"]
+            local session_id, pod, binary
+
+            if proc and proc["pod"] then
+                if not is_audited_pod(proc) then
+                    return -1, timestamp, record
+                end
+                session_id = proc["parent_exec_id"] or "unknown"
+                pod = proc["pod"]["name"] or "unknown"
+                binary = proc["binary"] or ""
+            elseif kp["policy_name"] == "terminal-command-audit" then
+                -- Fallback for nested PID namespaces (e.g. Minikube on WSL2) where kprobe omits pod metadata
+                local cached = pid and pid_cache[pid]
+                if cached then
+                    session_id = cached.session_id
+                    pod = cached.pod
+                    binary = cached.binary
+                else
+                    session_id = pid and ("pid:" .. tostring(pid)) or "unknown"
+                    pod = "audited-pod"
+                    binary = (proc and proc["binary"]) or ""
+                end
+            else
                 return -1, timestamp, record
             end
+
             local fn = kp["function_name"] or ""
-            local session_id = proc["parent_exec_id"] or "unknown"
-            local pod = (proc["pod"] and proc["pod"]["name"]) or "unknown"
-            local binary = proc["binary"] or ""
             local kargs = kp["args"] or {}
 
-            if fn:match("sys_write$") then
+            if fn:match("sys_writev?$") then
                 local fd = (kargs[1] and kargs[1]["int_arg"]) or 1
                 local raw_b64 = (kargs[2] and kargs[2]["bytes_arg"]) or ""
                 local output = decode_base64(raw_b64)
@@ -160,7 +186,8 @@ data:
                     return -1, timestamp, record
                 end
                 local stream_name = (fd == 2) and "stderr" or "stdout"
-                local clean_line = string.format("[Session: %s] %s [%s] %s: %s", session_id, pod, stream_name, binary, output)
+                local prefix = (binary ~= "") and (binary .. ": ") or ""
+                local clean_line = string.format("[Session: %s] %s [%s] %s%s", session_id, pod, stream_name, prefix, output)
                 return 1, timestamp, { log = clean_line }
             elseif fn:match("sys_chdir$") then
                 local dir = (kargs[1] and kargs[1]["string_arg"]) or ""

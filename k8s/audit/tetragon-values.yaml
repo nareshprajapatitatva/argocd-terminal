@@ -8,10 +8,17 @@ tetragon:
   enablePolicyFilter: true
 
   # Export Allowlist:
-  # ONLY export events originating from pods labeled "audit-logging: true".
-  # Drops all background cluster logs, kube-system noise, unlabelled pods, container starts, etc.
+  # - Export all events from pods labeled "audit-logging: true"
+  # - Export PROCESS_KPROBE events (already kernel-filtered by TracingPolicy podSelector: audit-logging=true;
+  #   needed when running on WSL2/Minikube where kprobe events lack host procfs pod enrichment)
   exportAllowList: |
     {"labels": ["audit-logging=true"]}
+    {"event_set": ["PROCESS_KPROBE"]}
+
+  # Override default exportDenyList so empty-namespace PROCESS_KPROBE events on WSL2/Minikube are not dropped
+  exportDenyList: |
+    {"health_check":true}
+    {"namespace":["cilium", "kube-system"]}
 
 # Disable tetragon-operator: daemonset handles all eBPF tracing policies and event generation
 # Disabling saves cluster memory and prevents operator crashloops on local clusters
